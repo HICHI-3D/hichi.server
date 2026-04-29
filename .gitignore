@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+*.egg
+
+# uv / venv
+.venv/
+venv/
+env/
+
+# 환경변수
+.env
+.env.local
+.env.*.local
+
+# 테스트/캐시
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# 업로드/임시 파일
+uploads/
+temp/
+tmp/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE (단, 팀 설정용 .idea는 보존하고 싶다면 주석 처리)
+# .idea/
+.vscode/
+*.swp
+*.swo
