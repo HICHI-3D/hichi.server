@@ -70,6 +70,10 @@ async def upload_floor_plan(
         )
         plan.parsed = ai_result
         plan.status = "parsed"
+        logger.info(
+            f"AI 응답: parser={ai_result.get('parser', '?')}, "
+            f"walls={len(ai_result.get('walls', []))}"
+        )
     except AIServiceError as e:
         logger.warning(f"AI 파싱 실패 - id={plan.id}: {e}")
         plan.status = "failed"
@@ -84,6 +88,7 @@ async def upload_floor_plan(
         status=plan.status,
         parsed=plan.parsed,
         error=plan.error,
+        image_url=_image_url_for(plan.file_path),
         created_at=plan.created_at,
     )
 
@@ -100,8 +105,16 @@ async def get_floor_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
         status=plan.status,
         parsed=plan.parsed,
         error=plan.error,
+        image_url=_image_url_for(plan.file_path),
         created_at=plan.created_at,
     )
+
+
+def _image_url_for(file_path: str | None) -> str | None:
+    """저장된 파일 경로(file_path)에서 정적 URL을 만든다."""
+    if not file_path:
+        return None
+    return f"/static/uploads/{Path(file_path).name}"
 
 
 @router.get("/search")

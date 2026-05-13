@@ -14,4 +14,5 @@ class FloorPlanResponse(BaseModel):
     status: str
     parsed: dict[str, Any] | None = None
     error: str | None = None
+    image_url: str | None = None
     created_at: datetime

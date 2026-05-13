@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
 from app.api import router as api_router
@@ -38,6 +39,14 @@ app.add_middleware(
 )
 
 app.include_router(api_router, prefix="/api")
+
+# 업로드된 도면 이미지를 정적 파일로 노출
+settings.upload_dir.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/static/uploads",
+    StaticFiles(directory=settings.upload_dir),
+    name="uploads",
+)
 
 
 @app.get("/", tags=["health"])
