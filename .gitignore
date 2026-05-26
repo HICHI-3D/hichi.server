@@ -31,6 +31,12 @@ temp/
 tmp/
 *.log
 
+# SQLite DB (로컬 개발용, 절대 커밋 X)
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
 # OS
 .DS_Store
 Thumbs.db
