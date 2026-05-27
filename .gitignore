@@ -11,8 +11,6 @@ __pycache__/
 .venv/
 venv/
 env/
-.env
-.env.example
 
 # 환경변수
 .env
