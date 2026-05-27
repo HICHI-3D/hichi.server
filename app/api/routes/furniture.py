@@ -12,8 +12,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import StreamingResponse
+import asyncio
 from loguru import logger
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +26,7 @@ from app.db.models import Furniture
 from app.db.session import get_db
 from app.schemas.furniture import FurnitureResponse
 from app.services.ai_client import AIServiceError, ai_client
+from app.services.events import furniture_events
 
 router = APIRouter()
 
@@ -48,6 +50,23 @@ def _to_response(f: Furniture) -> FurnitureResponse:
         model_url=model_url,
         created_at=f.created_at,
     )
+
+
+def _extract_detected_category(ai_result: dict) -> str | None:
+    """AI 응답에서 detected_category 를 끄집어낸다.
+
+    POST /jobs 응답은 result 와 metadata 양쪽에 detected_category 를 넣어주고,
+    GET /jobs/{id} 도 동일 구조라서 어디서 부르든 동일 헬퍼로 다룰 수 있다.
+    """
+    if not isinstance(ai_result, dict):
+        return None
+    result = ai_result.get("result") or {}
+    if isinstance(result, dict) and result.get("detected_category"):
+        return str(result["detected_category"])
+    meta = ai_result.get("metadata") or {}
+    if isinstance(meta, dict) and meta.get("detected_category"):
+        return str(meta["detected_category"])
+    return None
 
 
 @router.post("/scan", response_model=FurnitureResponse)
@@ -77,10 +96,13 @@ async def scan_furniture(
     except AIServiceError as e:
         raise HTTPException(status_code=502, detail=str(e)) from e
 
+    # 사용자가 카테고리를 안 보냈으면 AI 가 첫 사진에서 인식한 결과를 채택.
+    resolved_category = category or _extract_detected_category(ai_result)
+
     # DB row 생성
     furniture = Furniture(
         name=name,
-        category=category,
+        category=resolved_category,
         scan_status=ai_result.get("status", "queued"),
         scan_progress=float(ai_result.get("progress", 0.0)),
         scan_stage=ai_result.get("stage"),
@@ -93,6 +115,10 @@ async def scan_furniture(
     logger.info(
         f"가구 스캔 시작 - furniture_id={furniture.id}, ai_job_id={furniture.ai_job_id}"
     )
+    
+    # 새 가구 스캔 시작 이벤트를 브로드캐스트
+    furniture_events.broadcast("furniture_updated", str(furniture.id))
+    
     return _to_response(furniture)
 
 
@@ -100,6 +126,37 @@ async def scan_furniture(
 async def list_furniture(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Furniture).order_by(desc(Furniture.created_at)))
     return [_to_response(f) for f in result.scalars().all()]
+
+
+# SSE 스트림. `/{furniture_id}` (int) 매처 앞에 둬야 한다 —
+# 그렇지 않으면 FastAPI 가 "events" 를 furniture_id 로 파싱하려다 422 를 낸다.
+@router.get("/events/stream")
+async def sse_events(request: Request):
+    """클라이언트가 실시간 변경 사항을 수신하기 위한 SSE 스트림 엔드포인트."""
+    async def event_generator():
+        q = furniture_events.subscribe()
+        try:
+            while True:
+                # 연결이 끊겼는지 확인
+                if await request.is_disconnected():
+                    break
+
+                # 타임아웃을 주어 주기적으로 끊김 확인을 할 수 있도록 함
+                try:
+                    message = await asyncio.wait_for(q.get(), timeout=2.0)
+                    yield message
+                except asyncio.TimeoutError:
+                    # 주기적인 keep-alive 핑 전송
+                    yield ": keep-alive\n\n"
+                    continue
+        finally:
+            furniture_events.unsubscribe(q)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
 
 
 @router.get("/{furniture_id}", response_model=FurnitureResponse)
@@ -117,8 +174,19 @@ async def get_furniture(furniture_id: int, db: AsyncSession = Depends(get_db)):
             f.scan_progress = float(status.get("progress", f.scan_progress))
             f.scan_stage = status.get("stage", f.scan_stage)
             f.error = status.get("error", f.error)
+
+            # AI 가 카테고리를 인식해 두었는데 우리 row 가 비어있으면 채운다.
+            # 사용자가 명시한 값은 절대 덮지 않는다.
+            if not f.category:
+                detected = _extract_detected_category(status)
+                if detected:
+                    f.category = detected
+
             await db.commit()
             await db.refresh(f)
+
+            # 상태가 변경되었음을 브로드캐스트 (클라이언트 목록 갱신 트리거)
+            furniture_events.broadcast("furniture_updated", str(f.id))
         except AIServiceError as e:
             logger.warning(f"AI 상태 폴링 실패 - furniture_id={f.id}: {e}")
             # 일시적 통신 실패는 무시하고 기존 상태 반환
@@ -141,6 +209,10 @@ async def cancel_scan(furniture_id: int, db: AsyncSession = Depends(get_db)):
     f.scan_status = "cancelled"
     await db.commit()
     await db.refresh(f)
+    
+    # 취소 이벤트 브로드캐스트
+    furniture_events.broadcast("furniture_updated", str(f.id))
+    
     return _to_response(f)
 
 
@@ -173,3 +245,5 @@ async def download_model(furniture_id: int, db: AsyncSession = Depends(get_db)):
             "Content-Disposition": f'inline; filename="furniture_{furniture_id}.glb"',
         },
     )
+
+
