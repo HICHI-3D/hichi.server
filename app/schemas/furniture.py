@@ -2,7 +2,17 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+class FurnitureCreate(BaseModel):
+    """직접 추가 요청 바디."""
+
+    name: str = Field(..., min_length=1, max_length=100)
+    category: str | None = None
+    width_mm: int | None = Field(None, gt=0, le=10000)
+    depth_mm: int | None = Field(None, gt=0, le=10000)
+    height_mm: int | None = Field(None, gt=0, le=10000)
 
 
 class FurnitureResponse(BaseModel):

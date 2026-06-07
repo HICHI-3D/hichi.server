@@ -24,7 +24,7 @@ import httpx
 from app.core.config import settings
 from app.db.models import Furniture
 from app.db.session import get_db
-from app.schemas.furniture import FurnitureResponse
+from app.schemas.furniture import FurnitureCreate, FurnitureResponse
 from app.services.ai_client import AIServiceError, ai_client
 from app.services.events import furniture_events
 
@@ -119,6 +119,34 @@ async def scan_furniture(
     # 새 가구 스캔 시작 이벤트를 브로드캐스트
     furniture_events.broadcast("furniture_updated", str(furniture.id))
     
+    return _to_response(furniture)
+
+
+@router.post("/", response_model=FurnitureResponse, status_code=201)
+async def create_furniture(
+    body: FurnitureCreate,
+    db: AsyncSession = Depends(get_db),
+):
+    """치수를 직접 입력해 가구를 추가 (AI 스캔 없음).
+
+    scan_status 를 즉시 completed 로 설정하므로
+    프론트에서 바로 캔버스에 드래그 가능.
+    """
+    furniture = Furniture(
+        name=body.name,
+        category=body.category,
+        width_mm=body.width_mm,
+        depth_mm=body.depth_mm,
+        height_mm=body.height_mm,
+        scan_status="completed",
+        scan_progress=1.0,
+    )
+    db.add(furniture)
+    await db.commit()
+    await db.refresh(furniture)
+
+    logger.info(f"가구 직접 추가 - furniture_id={furniture.id}, name={furniture.name!r}")
+    furniture_events.broadcast("furniture_updated", str(furniture.id))
     return _to_response(furniture)
 
 
