@@ -1,5 +1,6 @@
 """FastAPI 애플리케이션 인스턴스 생성 및 라우터 등록."""
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from loguru import logger
 from app.api import router as api_router
 from app.core.config import settings
 from app.db.session import init_db
+from app.services.scan_poller import run_scan_poller
 
 
 @asynccontextmanager
@@ -19,7 +21,16 @@ async def lifespan(app: FastAPI):
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
     await init_db()
     logger.info("DB 초기화 완료")
-    yield
+
+    poller = asyncio.create_task(run_scan_poller())
+    try:
+        yield
+    finally:
+        poller.cancel()
+        try:
+            await poller
+        except asyncio.CancelledError:
+            pass
     logger.info("하이치 서버 종료")
 
 

@@ -25,7 +25,7 @@ from app.core.config import settings
 from app.db.models import Furniture
 from app.db.session import get_db
 from app.schemas.furniture import FurnitureCreate, FurnitureResponse
-from app.services.ai_client import AIServiceError, ai_client
+from app.services.ai_client import AIServiceError, ai_client  # ai_client: scan, cancel 에서 사용
 from app.services.events import furniture_events
 
 router = APIRouter()
@@ -189,36 +189,14 @@ async def sse_events(request: Request):
 
 @router.get("/{furniture_id}", response_model=FurnitureResponse)
 async def get_furniture(furniture_id: int, db: AsyncSession = Depends(get_db)):
-    """가구 단건 조회. AI 서버에 잡 상태를 폴링해 DB에 동기화한다."""
+    """가구 단건 조회 (순수 DB read).
+
+    AI 상태 동기화는 백그라운드 scan_poller 가 담당하므로
+    이 엔드포인트는 DB 를 읽어 반환하기만 한다.
+    """
     f = await db.get(Furniture, furniture_id)
     if not f:
         raise HTTPException(status_code=404, detail="가구를 찾을 수 없습니다")
-
-    # 진행 중이면 AI에서 최신 상태 끌어오기
-    if f.ai_job_id and f.scan_status not in ("completed", "failed", "cancelled"):
-        try:
-            status = await ai_client.get_scan_status(f.ai_job_id)
-            f.scan_status = status.get("status", f.scan_status)
-            f.scan_progress = float(status.get("progress", f.scan_progress))
-            f.scan_stage = status.get("stage", f.scan_stage)
-            f.error = status.get("error", f.error)
-
-            # AI 가 카테고리를 인식해 두었는데 우리 row 가 비어있으면 채운다.
-            # 사용자가 명시한 값은 절대 덮지 않는다.
-            if not f.category:
-                detected = _extract_detected_category(status)
-                if detected:
-                    f.category = detected
-
-            await db.commit()
-            await db.refresh(f)
-
-            # 상태가 변경되었음을 브로드캐스트 (클라이언트 목록 갱신 트리거)
-            furniture_events.broadcast("furniture_updated", str(f.id))
-        except AIServiceError as e:
-            logger.warning(f"AI 상태 폴링 실패 - furniture_id={f.id}: {e}")
-            # 일시적 통신 실패는 무시하고 기존 상태 반환
-
     return _to_response(f)
 
 
