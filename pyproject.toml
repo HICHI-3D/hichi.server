@@ -26,6 +26,8 @@ dependencies = [
     # DB
     "sqlalchemy[asyncio]>=2.0.36",
     "aiosqlite>=0.20.0",
+    # AI
+    "google-genai>=1.0.0",              # Gemini API (배치 추천)
 ]
 
 [dependency-groups]

@@ -35,6 +35,8 @@ class Settings(BaseSettings):
 
     # AI 서비스
     ai_service_url: str = "http://localhost:8001"
+    gemini_api_key: str | None = None
+    serpapi_api_key: str | None = None
 
     # JWT
     jwt_secret_key: str = "change-me-in-production"
